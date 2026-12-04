@@ -209,6 +209,17 @@ class ExportSymbol:
     forward_target: str | None = None
     section_name: str = ""
     trace_enabled: bool = False
+    # Additional names bound to the same ordinal/RVA. PE name tables may
+    # legitimately carry several names for one EAT slot (aliases); they must
+    # be preserved or callers importing by an alias name break.
+    aliases: list[str] = field(default_factory=list)
+
+    @property
+    def all_names(self) -> list[str]:
+        """Primary name followed by aliases (empty for NONAME exports)."""
+        if self.name is None:
+            return []
+        return [self.name, *self.aliases]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -219,6 +230,7 @@ class ExportSymbol:
             "forward_target": self.forward_target,
             "section_name": self.section_name,
             "trace_enabled": self.trace_enabled,
+            "aliases": list(self.aliases),
         }
 
     @classmethod
@@ -241,6 +253,10 @@ class ExportSymbol:
             )
             section_name = _require_str(data.get("section_name", ""), "section_name")
             trace_enabled = _require_bool(data.get("trace_enabled", False), "trace_enabled")
+            raw_aliases = data.get("aliases", [])
+            if not isinstance(raw_aliases, list):
+                raise ShimValidationError("aliases must be a list of strings")
+            aliases = [_require_str(item, "aliases[]") for item in raw_aliases]
             return cls(
                 ordinal=_require_int(data["ordinal"], "ordinal"),
                 name=name,
@@ -249,6 +265,7 @@ class ExportSymbol:
                 forward_target=forward_target,
                 section_name=section_name,
                 trace_enabled=trace_enabled,
+                aliases=aliases,
             )
         except ShimValidationError:
             raise
@@ -444,6 +461,29 @@ def validate_shim_spec(spec: ShimSpec) -> None:
             if sym.name in seen_names:
                 raise ShimValidationError(f"Duplicate export name {sym.name!r}")
             seen_names.add(sym.name)
+
+        if not isinstance(sym.aliases, list):
+            raise ShimValidationError(
+                f"Export ordinal {sym.ordinal} aliases must be a list of strings"
+            )
+        if sym.aliases and sym.name is None:
+            raise ShimValidationError(
+                f"NONAME export ordinal {sym.ordinal} cannot carry aliases; "
+                f"the first name must be the primary name"
+            )
+        for alias in sym.aliases:
+            if not isinstance(alias, str) or not alias:
+                raise ShimValidationError(
+                    f"Export ordinal {sym.ordinal} has an empty or non-string alias"
+                )
+            _validate_symbol_token(alias, f"Export alias (ordinal {sym.ordinal})")
+            if alias in seen_names:
+                raise ShimValidationError(f"Duplicate export name/alias {alias!r}")
+            seen_names.add(alias)
+        if len(seen_names) > MAX_TOTAL_EXPORT_NAMES:
+            raise ShimValidationError(
+                f"Spec carries more than {MAX_TOTAL_EXPORT_NAMES} export names/aliases"
+            )
 
         if (
             isinstance(sym.rva, bool)

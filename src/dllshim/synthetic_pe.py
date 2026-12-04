@@ -15,6 +15,7 @@ class SyntheticExport:
     kind: ExportKind = ExportKind.CODE
     forward_target: str | None = None
     data_value: int = 0
+    aliases: tuple[str, ...] = ()
 
 
 def _ascii_bytes(value: str, label: str) -> bytes:
@@ -80,12 +81,14 @@ def build_synthetic_dll(
         if sym.ordinal in seen_ordinals:
             raise PeFormatError(f"Duplicate export ordinal {sym.ordinal}")
         seen_ordinals.add(sym.ordinal)
-        if sym.name is not None:
-            if not sym.name:
+        if sym.aliases and sym.name is None:
+            raise PeFormatError("NONAME synthetic export cannot carry aliases")
+        for export_name in ([sym.name] if sym.name is not None else []) + list(sym.aliases):
+            if not export_name:
                 raise PeFormatError("Export name must be non-empty or None")
-            if sym.name in seen_names:
-                raise PeFormatError(f"Duplicate export name {sym.name!r}")
-            seen_names.add(sym.name)
+            if export_name in seen_names:
+                raise PeFormatError(f"Duplicate export name {export_name!r}")
+            seen_names.add(export_name)
         if sym.kind == ExportKind.FORWARDED and (
             not sym.forward_target or not sym.forward_target.strip()
         ):
@@ -117,9 +120,16 @@ def build_synthetic_dll(
     # Better: compute .rdata size first, or put .data AFTER .text and BEFORE .rdata?
     # Putting .data at known RVA: let's calculate exact .rdata size first!
     num_funcs = max((sym.ordinal - ordinal_base + 1 for sym in exports), default=0)
+    # (name, ordinal) for every name-table entry, aliases included, sorted
+    # by name bytes as the PE spec requires for AddressOfNames.
     named_exports = sorted(
-        (sym for sym in exports if sym.name is not None),
-        key=lambda s: _ascii_bytes(s.name or "", "export name"),
+        (
+            (export_name, sym.ordinal)
+            for sym in exports
+            if sym.name is not None
+            for export_name in [sym.name, *sym.aliases]
+        ),
+        key=lambda item: _ascii_bytes(item[0], "export name"),
     )
     num_names = len(named_exports)
 
@@ -132,11 +142,10 @@ def build_synthetic_dll(
     dll_name_rel = len(strings_buf)
     strings_buf.extend(_ascii_bytes(dll_name, "dll_name") + b"\x00")
 
-    name_rel_offsets: dict[int, int] = {}
-    for sym in named_exports:
-        assert sym.name is not None
-        name_rel_offsets[sym.ordinal] = len(strings_buf)
-        strings_buf.extend(_ascii_bytes(sym.name, "export name") + b"\x00")
+    name_rel_offsets: dict[str, int] = {}
+    for export_name, _ordinal in named_exports:
+        name_rel_offsets[export_name] = len(strings_buf)
+        strings_buf.extend(_ascii_bytes(export_name, "export name") + b"\x00")
 
     fwd_rel_offsets: dict[int, int] = {}
     for sym in exports:
@@ -196,13 +205,13 @@ def build_synthetic_dll(
             fn_rva = rdata_rva + strings_off + fwd_rel_offsets[sym.ordinal]
         struct.pack_into("<I", rdata_buf, funcs_table_off + func_idx * 4, fn_rva)
 
-    for i, sym in enumerate(named_exports):
-        func_idx = sym.ordinal - ordinal_base
+    for i, (export_name, export_ordinal) in enumerate(named_exports):
+        func_idx = export_ordinal - ordinal_base
         struct.pack_into(
             "<I",
             rdata_buf,
             names_table_off + i * 4,
-            rdata_rva + strings_off + name_rel_offsets[sym.ordinal],
+            rdata_rva + strings_off + name_rel_offsets[export_name],
         )
         struct.pack_into("<H", rdata_buf, ords_table_off + i * 2, func_idx)
 

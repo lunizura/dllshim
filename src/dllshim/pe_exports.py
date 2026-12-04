@@ -290,7 +290,7 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
             raise PeFormatError("Export AddressOfFunctions table is out of bounds")
         funcs_off = funcs_span[0]
 
-    idx_to_name: dict[int, str] = {}
+    idx_to_names: dict[int, list[str]] = {}
     seen_export_names: set[str] = set()
     if num_names > 0:
         names_span = rva_to_offset_and_limit(addr_names_rva)
@@ -322,8 +322,9 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
             if fn_name in seen_export_names:
                 raise PeFormatError(f"Duplicate export name {fn_name!r} in PE Export Directory")
             seen_export_names.add(fn_name)
-            if func_idx not in idx_to_name:
-                idx_to_name[func_idx] = fn_name
+            # Several names may point at one EAT slot (aliases); keep all
+            # of them instead of silently dropping every name after the first.
+            idx_to_names.setdefault(func_idx, []).append(fn_name)
 
     exports: list[ExportSymbol] = []
     if funcs_off is not None:
@@ -332,11 +333,11 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
         for func_idx in range(num_funcs):
             fn_rva = func_rvas[func_idx]
             if fn_rva == 0:
-                if func_idx in idx_to_name:
+                if func_idx in idx_to_names:
                     # A name pointing at an empty EAT slot would silently
                     # vanish from the shim; refuse instead of dropping it.
                     raise PeFormatError(
-                        f"Named export {idx_to_name[func_idx]!r} (ordinal "
+                        f"Named export {idx_to_names[func_idx][0]!r} (ordinal "
                         f"{ordinal_base + func_idx}) points at a null "
                         f"AddressOfFunctions entry"
                     )
@@ -348,7 +349,9 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
                     f"Export ordinal {ordinal} exceeds 16-bit PE maximum ({MAX_PE_ORDINAL})"
                 )
 
-            name = idx_to_name.get(func_idx)
+            names_for_slot = idx_to_names.get(func_idx, [])
+            name = names_for_slot[0] if names_for_slot else None
+            aliases = names_for_slot[1:]
             sec = find_section(fn_rva)
             section_name = sec.name if sec is not None else ""
 
@@ -371,6 +374,7 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
                         forward_target=forward_target,
                         section_name=section_name,
                         trace_enabled=False,
+                        aliases=aliases,
                     )
                 )
             else:
@@ -384,6 +388,7 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
                         forward_target=None,
                         section_name=section_name,
                         trace_enabled=False,
+                        aliases=aliases,
                     )
                 )
 

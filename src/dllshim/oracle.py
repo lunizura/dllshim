@@ -233,7 +233,9 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
     if not saw_library:
         details.append(f"{def_name} missing expected header {expected_library!r}")
 
-    parsed_entries: dict[int, tuple[str, str, set[str]]] = {}
+    # Entries are keyed by (ordinal, LHS name): alias exports legitimately
+    # repeat an ordinal with different names, so ordinal alone is not a key.
+    parsed_entries: dict[tuple[int, str], tuple[str, set[str]]] = {}
     for raw_line in lines[exports_idx + 1 :]:
         stripped = raw_line.strip()
         if not stripped or stripped.startswith(";"):
@@ -246,38 +248,53 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
         if ord_num < 1 or ord_num > MAX_PE_ORDINAL:
             details.append(f"Ordinal @{ord_num} out of 16-bit PE bounds (1..{MAX_PE_ORDINAL})")
         flags = set(m.group("tail").split())
-        if ord_num in parsed_entries:
-            details.append(f"Duplicate ordinal @{ord_num} in {def_name}")
-        parsed_entries[ord_num] = (m.group("lhs"), m.group("rhs"), flags)
+        entry_key = (ord_num, m.group("lhs"))
+        if entry_key in parsed_entries:
+            details.append(
+                f"Duplicate .def entry {m.group('lhs')!r} @{ord_num} in {def_name}"
+            )
+        parsed_entries[entry_key] = (m.group("rhs"), flags)
 
     expected_by_ord = {sym.ordinal: sym for sym in spec.exports}
-    if set(parsed_entries.keys()) != set(expected_by_ord.keys()):
-        missing = sorted(set(expected_by_ord.keys()) - set(parsed_entries.keys()))
-        extra = sorted(set(parsed_entries.keys()) - set(expected_by_ord.keys()))
-        if missing:
-            details.append(f"Missing ordinals in .def: {missing}")
-        if extra:
-            details.append(f"Unexpected extra ordinals in .def: {extra}")
+    # (ordinal, export_name) per expected .def line; export_name is None for
+    # the single NONAME line of an ordinal-only export.
+    expected_entries: list[tuple[int, str | None]] = []
+    for sym in spec.exports:
+        if sym.name is None:
+            expected_entries.append((sym.ordinal, None))
+        else:
+            expected_entries.extend((sym.ordinal, name) for name in sym.all_names)
 
-    for ord_num, sym in expected_by_ord.items():
-        if ord_num not in parsed_entries:
+    noname_by_ord: dict[int, tuple[str, str, set[str]]] = {
+        parsed_ord: (lhs, rhs, flags)
+        for (parsed_ord, lhs), (rhs, flags) in parsed_entries.items()
+        if lhs.startswith("__noname_")
+    }
+
+    def _find_parsed(ord_num: int, export_name: str | None) -> tuple[str, str, set[str]] | None:
+        if export_name is not None:
+            hit = parsed_entries.get((ord_num, export_name))
+            return (export_name, hit[0], hit[1]) if hit is not None else None
+        return noname_by_ord.get(ord_num)
+
+    matched_keys: set[tuple[int, str]] = set()
+    for ord_num, export_name in expected_entries:
+        sym = expected_by_ord[ord_num]
+        found = _find_parsed(ord_num, export_name)
+        if found is None:
+            label = export_name if export_name is not None else "<NONAME>"
+            details.append(f"Missing .def entry for {label!r} @{ord_num}")
             continue
-        lhs, rhs, flags = parsed_entries[ord_num]
+        lhs, rhs, flags = found
+        matched_keys.add((ord_num, lhs))
         has_noname = "NONAME" in flags
         has_data = "DATA" in flags
 
-        if sym.name is None:
+        if export_name is None:
             if not has_noname:
                 details.append(f"Ordinal @{ord_num} is NONAME in spec but lacks NONAME in .def")
-            if not lhs.startswith("__noname_"):
-                details.append(f"Ordinal @{ord_num} NONAME export has unexpected alias {lhs!r}")
-        else:
-            if has_noname:
-                details.append(f"Named export {sym.name!r} (@{ord_num}) must not have NONAME")
-            if lhs != sym.name:
-                details.append(
-                    f"Ordinal @{ord_num} export name mismatch: expected {sym.name!r}, got {lhs!r}"
-                )
+        elif has_noname:
+            details.append(f"Named export {export_name!r} (@{ord_num}) must not have NONAME")
 
         if sym.kind == ExportKind.DATA and not has_data:
             details.append(f"DATA export @{ord_num} missing DATA keyword in .def")
@@ -299,7 +316,7 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
                 )
         else:
             expected_rhs = (
-                f"{fwd_mod}.{sym.name}" if sym.name is not None else f"{fwd_mod}.#{ord_num}"
+                f"{fwd_mod}.{export_name}" if export_name is not None else f"{fwd_mod}.#{ord_num}"
             )
             if rhs == expected_wrapper:
                 details.append(f"Untraced export @{ord_num} illegally routed to {expected_wrapper}")
@@ -308,6 +325,9 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
                     f"Forwarded/{sym.kind.value} export @{ord_num} RHS mismatch: expected "
                     f"{expected_rhs!r}, got {rhs!r}"
                 )
+
+    for ord_num, lhs in sorted(set(parsed_entries.keys()) - matched_keys):
+        details.append(f"Unexpected extra .def entry {lhs!r} @{ord_num}")
 
     cpp_text = files.get("proxy_main.cpp", "")
     if not cpp_text.strip():
@@ -330,7 +350,10 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
 
     passed = len(details) == 0
     if passed:
-        details.append(f"Verified 1:1 bijection for {len(spec.exports)} export(s)")
+        details.append(
+            f"Verified 1:1 bijection for {len(spec.exports)} export(s) "
+            f"({len(expected_entries)} .def entries incl. aliases)"
+        )
     return GateResult(name="Gate 1: Export Coverage & Bijection", passed=passed, details=details)
 
 
@@ -403,7 +426,12 @@ def _run_gate3_stress_matrix() -> tuple[GateResult, float]:
         dll_name="stress_probe.dll",
         ordinal_base=10,
         exports=[
-            SyntheticExport(ordinal=10, name="StandardCExport", kind=ExportKind.CODE),
+            SyntheticExport(
+                ordinal=10,
+                name="StandardCExport",
+                kind=ExportKind.CODE,
+                aliases=("StandardCExportAlias",),
+            ),
             SyntheticExport(
                 ordinal=11,
                 name="?CreateEngine@sim@@YAPEAXH@Z",
@@ -442,15 +470,17 @@ def _run_gate3_stress_matrix() -> tuple[GateResult, float]:
 
     by_ord = {sym.ordinal: sym for sym in parsed.exports}
 
-    # 1. Standard C export
+    # 1. Standard C export + alias name bound to the same ordinal/wrapper
     if (
         10 in by_ord
         and by_ord[10].kind == ExportKind.CODE
+        and by_ord[10].aliases == ["StandardCExportAlias"]
         and "StandardCExport = __shim_wrap_10 @10" in def_text
+        and "StandardCExportAlias = __shim_wrap_10 @10" in def_text
     ):
         score += 20.0
     else:
-        details.append("Edge class 1 (Standard C export) failed")
+        details.append("Edge class 1 (Standard C export + alias) failed")
 
     # 2. C++ mangled export
     if (

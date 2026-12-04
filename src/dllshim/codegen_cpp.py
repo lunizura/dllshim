@@ -42,8 +42,10 @@ def is_symbol_traced(spec: ShimSpec, sym: ExportSymbol) -> bool:
     if not filters:
         return True
     ord_token = f"#{sym.ordinal}"
+    # A filter matching any alias traces the whole ordinal: aliases share
+    # one wrapper, so routing must be decided per-ordinal, not per-name.
     return any(
-        (sym.name is not None and fnmatch.fnmatchcase(sym.name, pat))
+        any(fnmatch.fnmatchcase(name, pat) for name in sym.all_names)
         or fnmatch.fnmatchcase(ord_token, pat)
         for pat in filters
     )
@@ -95,26 +97,36 @@ def _build_def_file(spec: ShimSpec) -> str:
         "EXPORTS",
     ]
     for sym in sorted(spec.exports, key=lambda s: s.ordinal):
+        data_flag = " DATA" if sym.kind == ExportKind.DATA else ""
         if sym.kind == ExportKind.FORWARDED:
             assert sym.forward_target is not None
             if sym.name is not None:
-                lines.append(f"    {sym.name} = {sym.forward_target} @{sym.ordinal}")
+                for export_name in sym.all_names:
+                    lines.append(f"    {export_name} = {sym.forward_target} @{sym.ordinal}")
             else:
                 lines.append(
                     f"    __noname_fwd_{sym.ordinal} = {sym.forward_target} @{sym.ordinal} NONAME"
                 )
         elif not is_symbol_traced(spec, sym):
-            rhs = f"{fwd_mod}.{sym.name}" if sym.name is not None else f"{fwd_mod}.#{sym.ordinal}"
-            data_flag = " DATA" if sym.kind == ExportKind.DATA else ""
             if sym.name is not None:
-                lines.append(f"    {sym.name} = {rhs} @{sym.ordinal}{data_flag}")
+                # Each alias forwards to its own upstream name: the original
+                # DLL exports every alias, and importers bind by name.
+                for export_name in sym.all_names:
+                    lines.append(
+                        f"    {export_name} = {fwd_mod}.{export_name} "
+                        f"@{sym.ordinal}{data_flag}"
+                    )
             else:
                 lines.append(
-                    f"    __noname_pass_{sym.ordinal} = {rhs} @{sym.ordinal} NONAME{data_flag}"
+                    f"    __noname_pass_{sym.ordinal} = {fwd_mod}.#{sym.ordinal} "
+                    f"@{sym.ordinal} NONAME{data_flag}"
                 )
         else:
             if sym.name is not None:
-                lines.append(f"    {sym.name} = __shim_wrap_{sym.ordinal} @{sym.ordinal}")
+                for export_name in sym.all_names:
+                    lines.append(
+                        f"    {export_name} = __shim_wrap_{sym.ordinal} @{sym.ordinal}"
+                    )
             else:
                 lines.append(
                     f"    __noname_traced_{sym.ordinal} = __shim_wrap_{sym.ordinal} "

@@ -85,6 +85,7 @@ def render_html_report(
     data_count = sum(1 for sym in spec.exports if sym.kind == ExportKind.DATA)
     fwd_count = sum(1 for sym in spec.exports if sym.kind == ExportKind.FORWARDED)
     noname_count = sum(1 for sym in spec.exports if sym.name is None)
+    alias_count = sum(len(sym.aliases) for sym in spec.exports)
 
     rows_html: list[str] = []
     for sym in sorted(spec.exports, key=lambda s: s.ordinal):
@@ -94,7 +95,12 @@ def render_html_report(
         else:
             hint = demangle_hint(sym.name)
             hint_html = f'<div class="hint">{_esc(hint)}</div>' if hint else ""
-            name_cell = f'<code class="sym-name">{_esc(sym.name)}</code>{hint_html}'
+            alias_html = (
+                f'<div class="hint">aka {_esc(", ".join(sym.aliases))}</div>'
+                if sym.aliases
+                else ""
+            )
+            name_cell = f'<code class="sym-name">{_esc(sym.name)}</code>{hint_html}{alias_html}'
 
         rows_html.append(
             "<tr>"
@@ -328,6 +334,7 @@ def render_html_report(
     <div class="stat-card"><div class="stat-label">DATA Protected</div><div class="stat-val">{data_count}</div></div>
     <div class="stat-card"><div class="stat-label">Chained Forwarders</div><div class="stat-val">{fwd_count}</div></div>
     <div class="stat-card"><div class="stat-label">NONAME Ordinals</div><div class="stat-val">{noname_count}</div></div>
+    <div class="stat-card"><div class="stat-label">Alias Names</div><div class="stat-val">{alias_count}</div></div>
   </section>
 
   <section class="section">

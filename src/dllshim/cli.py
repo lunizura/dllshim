@@ -59,6 +59,8 @@ def _cmd_exports(args: argparse.Namespace) -> int:
     print(f"Default Upstream: {_safe(spec.config.upstream_target)}")
     for sym in spec.exports:
         name_display = _safe(sym.name) if sym.name is not None else "<NONAME>"
+        if sym.aliases:
+            name_display += " (aka " + ", ".join(_safe(a) for a in sym.aliases) + ")"
         hint = demangle_hint(sym.name)
         hint_suffix = f" ({_safe(hint)})" if hint else ""
         fwd_suffix = f" -> {_safe(sym.forward_target)}" if sym.forward_target else ""
