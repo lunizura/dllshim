@@ -10,11 +10,47 @@ from dllshim.errors import ShimValidationError
 
 MAX_PE_ORDINAL = 0xFFFF
 MAX_PE_RVA = 0xFFFFFFFF
+# Generous caps that only trip on hostile/corrupt inputs: real export names
+# (even heavily templated MSVC manglings) are far below 16 KiB, and a PE can
+# carry at most MAX_PE_ORDINAL distinct ordinals.
+MAX_PE_STRING_LEN = 16384
+MAX_TRACE_FILTERS = 64
+MAX_TRACE_FILTER_LEN = 512
+MAX_TOTAL_EXPORT_NAMES = 262144
 
-_FORBIDDEN_INJECTION_CHARS: frozenset[str] = frozenset(
-    {'"', "'", ";", "$", "(", ")", "`", "{", "}", "=", "<", ">"}
-)
 _SAFE_DLL_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+# Export names are emitted verbatim into .def files and C++ string literals.
+# Allow exactly the charset real PE exports use: C identifiers, MSVC mangled
+# names (?Foo@Bar@@YAHXZ, template instantiations with $), stdcall/fastcall
+# decoration (_Foo@8, @fast@4), plus '.'/'-' seen in a few vendor DLLs.
+# Everything else (whitespace, ';', '=', quotes, '#', '/', ':', brackets,
+# control/non-ASCII bytes decoded as U+FFFD, ...) is rejected loudly instead
+# of producing a broken or injectable .def line.
+_SAFE_EXPORT_NAME_RE = re.compile(r"^[A-Za-z0-9_?@$.\-]+$")
+_SAFE_FORWARD_MODULE_RE = re.compile(r"^[A-Za-z0-9_.\-+]+$")
+_SAFE_UPSTREAM_RE = re.compile(r"^[A-Za-z0-9_.\-+~\\/:?]+$")
+_BIDI_CONTROL_CHARS: frozenset[str] = frozenset(
+    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
+)
+
+
+def sanitize_display_text(value: str) -> str:
+    """Escape control/bidi characters so untrusted PE strings are terminal-safe.
+
+    Export names, DLL names, section names and forwarder strings come from an
+    untrusted binary; printing them raw lets a crafted DLL inject ANSI/OSC
+    escape sequences (colour, hyperlinks, title changes) into the analyst's
+    terminal. Non-printable characters are rendered as visible \\xNN/\\uNNNN.
+    """
+    out: list[str] = []
+    for ch in value:
+        if ch == " " or (ch.isprintable() and ch not in _BIDI_CONTROL_CHARS):
+            out.append(ch)
+        elif ord(ch) <= 0xFF:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(f"\\u{ord(ch):04x}")
+    return "".join(out)
 
 
 def extract_pe_basename(value: str) -> str:
@@ -27,14 +63,8 @@ def extract_pe_basename(value: str) -> str:
 
 
 def _has_control_char(value: str) -> bool:
-    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
-
-
-def _find_forbidden_char(value: str, forbidden: frozenset[str]) -> str | None:
-    for ch in value:
-        if ch in forbidden:
-            return ch
-    return None
+    # Includes C1 controls (0x80-0x9F, e.g. CSI 0x9B), not just C0 + DEL.
+    return any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value)
 
 
 def _require_int(value: Any, field_name: str) -> int:
@@ -91,10 +121,21 @@ def normalize_upstream_module(upstream_target: str) -> str:
             "reject spaces; use an 8.3 short path, relative module name, or "
             "\\\\.\\GLOBALROOT\\... / \\\\?\\GLOBALROOT\\... path"
         )
-    bad = _find_forbidden_char(upstream_target, _FORBIDDEN_INJECTION_CHARS)
-    if bad is not None:
+    if not _SAFE_UPSTREAM_RE.match(upstream_target):
         raise ShimValidationError(
-            f"upstream_target contains forbidden character {bad!r}: {upstream_target!r}"
+            f"upstream_target contains forbidden characters for .def/CMake generation: "
+            f"{upstream_target!r}"
+        )
+    if "?" in upstream_target and not upstream_target.startswith("\\\\?\\"):
+        raise ShimValidationError(
+            f"upstream_target may only contain '?' in a \\\\?\\GLOBALROOT prefix: "
+            f"{upstream_target!r}"
+        )
+    colon_positions = [i for i, ch in enumerate(upstream_target) if ch == ":"]
+    if colon_positions and colon_positions != [1]:
+        raise ShimValidationError(
+            f"upstream_target may only contain ':' as a drive-letter separator: "
+            f"{upstream_target!r}"
         )
 
     prefix = upstream_target[:-4] if upstream_target.lower().endswith(".dll") else upstream_target
@@ -112,13 +153,45 @@ def normalize_upstream_module(upstream_target: str) -> str:
 
 
 def _validate_symbol_token(value: str, label: str) -> None:
-    if _has_control_char(value):
-        raise ShimValidationError(f"{label} contains forbidden control characters: {value!r}")
-    if any(ch.isspace() for ch in value):
-        raise ShimValidationError(f"{label} must not contain whitespace: {value!r}")
-    bad = _find_forbidden_char(value, _FORBIDDEN_INJECTION_CHARS)
-    if bad is not None:
-        raise ShimValidationError(f"{label} contains forbidden character {bad!r}: {value!r}")
+    """Validate an export name/alias against the .def-safe charset allowlist."""
+    if len(value) > MAX_PE_STRING_LEN:
+        raise ShimValidationError(
+            f"{label} exceeds maximum export name length ({MAX_PE_STRING_LEN} chars)"
+        )
+    if not _SAFE_EXPORT_NAME_RE.match(value) or not any(
+        ch.isalnum() or ch in "?_" for ch in value
+    ):
+        raise ShimValidationError(
+            f"{label} contains characters outside the PE export name charset "
+            f"[A-Za-z0-9_?@$.-]: {value!r}"
+        )
+
+
+def _validate_forward_target(value: str, label: str) -> None:
+    """Validate a 'Module.Symbol' / 'Module.#Ordinal' forwarder string."""
+    if len(value) > MAX_PE_STRING_LEN:
+        raise ShimValidationError(
+            f"{label} exceeds maximum forward target length ({MAX_PE_STRING_LEN} chars)"
+        )
+    if "." not in value:
+        raise ShimValidationError(
+            f"{label} must have 'Module.Symbol' or 'Module.#Ordinal' syntax: {value!r}"
+        )
+    fwd_mod, fwd_sym = value.rsplit(".", 1)
+    if (
+        not fwd_mod
+        or fwd_mod.startswith(".")
+        or fwd_mod.endswith(("\\", "/", ":", "."))
+        or not _SAFE_FORWARD_MODULE_RE.match(fwd_mod)
+    ):
+        raise ShimValidationError(f"{label} has malformed forwarder module: {value!r}")
+    if fwd_sym.startswith("#"):
+        if not fwd_sym[1:].isdigit() or not (1 <= int(fwd_sym[1:]) <= MAX_PE_ORDINAL):
+            raise ShimValidationError(
+                f"{label} has malformed ordinal forwarder symbol: {value!r}"
+            )
+    else:
+        _validate_symbol_token(fwd_sym, label)
 
 
 class ExportKind(str, Enum):
@@ -251,6 +324,11 @@ class ShimSpec:
             raw_exports = data.get("exports", [])
             if not isinstance(raw_exports, list):
                 raise ShimValidationError("exports must be a list")
+            if len(raw_exports) > MAX_PE_ORDINAL:
+                raise ShimValidationError(
+                    f"exports has {len(raw_exports)} entries; a PE can carry at most "
+                    f"{MAX_PE_ORDINAL} distinct ordinals"
+                )
             config_raw = data.get("config", {})
             if not isinstance(config_raw, dict):
                 raise ShimValidationError("config must be an object")
@@ -276,7 +354,9 @@ class ShimSpec:
     def from_json(cls, text: str) -> ShimSpec:
         try:
             data = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
+            # ValueError covers JSONDecodeError and Python's int-digit limit;
+            # RecursionError covers pathologically nested arrays/objects.
             raise ShimValidationError(f"Malformed ShimSpec JSON: {exc}") from exc
         return cls.from_dict(data)
 
@@ -313,6 +393,29 @@ def validate_shim_spec(spec: ShimSpec) -> None:
         raise ShimValidationError(
             f"trace_log_path must be a string without control characters: "
             f"{spec.config.trace_log_path!r}"
+        )
+
+    if not isinstance(spec.config.trace_filter, list) or (
+        len(spec.config.trace_filter) > MAX_TRACE_FILTERS
+    ):
+        raise ShimValidationError(
+            f"trace_filter must be a list of at most {MAX_TRACE_FILTERS} glob patterns"
+        )
+    for pattern in spec.config.trace_filter:
+        if (
+            not isinstance(pattern, str)
+            or len(pattern) > MAX_TRACE_FILTER_LEN
+            or _has_control_char(pattern)
+        ):
+            raise ShimValidationError(
+                f"trace_filter pattern must be a string of at most "
+                f"{MAX_TRACE_FILTER_LEN} chars without control characters: {pattern!r}"
+            )
+
+    if len(spec.exports) > MAX_PE_ORDINAL:
+        raise ShimValidationError(
+            f"exports has {len(spec.exports)} entries; a PE can carry at most "
+            f"{MAX_PE_ORDINAL} distinct ordinals"
         )
 
     seen_ordinals: set[int] = set()
@@ -357,25 +460,16 @@ def validate_shim_spec(spec: ShimSpec) -> None:
                 raise ShimValidationError(
                     f"Forwarded export ordinal {sym.ordinal} requires a non-empty forward_target"
                 )
-            _validate_symbol_token(sym.forward_target, f"forward_target (ordinal {sym.ordinal})")
-            if "." not in sym.forward_target:
-                raise ShimValidationError(
-                    f"Forwarded export ordinal {sym.ordinal} forward_target must have "
-                    f"'Module.Symbol' or 'Module.#Ordinal' syntax: {sym.forward_target!r}"
-                )
-            fwd_mod, fwd_sym = sym.forward_target.rsplit(".", 1)
-            if not fwd_mod or fwd_mod.endswith(("\\", "/", ":", ".")) or not fwd_sym:
-                raise ShimValidationError(
-                    f"Forwarded export ordinal {sym.ordinal} has malformed forward_target: "
-                    f"{sym.forward_target!r}"
-                )
+            _validate_forward_target(
+                sym.forward_target, f"forward_target (ordinal {sym.ordinal})"
+            )
         elif sym.forward_target is not None:
             if not isinstance(sym.forward_target, str):
                 raise ShimValidationError(
                     f"Export ordinal {sym.ordinal} forward_target must be str or None"
                 )
             if sym.forward_target:
-                _validate_symbol_token(
+                _validate_forward_target(
                     sym.forward_target, f"forward_target (ordinal {sym.ordinal})"
                 )
 

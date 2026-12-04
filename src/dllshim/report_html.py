@@ -5,13 +5,15 @@ import json
 
 from dllshim.codegen_cpp import generate_shim_project, is_symbol_traced, normalize_forward_module
 from dllshim.errors import DllShimError
-from dllshim.models import ExportKind, ExportSymbol, ShimSpec
+from dllshim.models import ExportKind, ExportSymbol, ShimSpec, sanitize_display_text
 from dllshim.oracle import OracleResult, verify_shim_spec
 from dllshim.pe_exports import demangle_hint
 
 
 def _esc(value: object) -> str:
-    return html.escape(str(value), quote=True)
+    # HTML-escape for markup safety and strip raw control characters so the
+    # report file itself cannot smuggle terminal escapes when cat'ed/grep'ed.
+    return html.escape(sanitize_display_text(str(value)), quote=True)
 
 
 def _routing_badge_and_target(spec: ShimSpec, sym: ExportSymbol) -> tuple[str, str, str]:

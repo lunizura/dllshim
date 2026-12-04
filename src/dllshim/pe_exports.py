@@ -8,6 +8,7 @@ from typing import Literal
 from dllshim.errors import PeFormatError
 from dllshim.models import (
     MAX_PE_ORDINAL,
+    MAX_PE_STRING_LEN,
     ExportKind,
     ExportSymbol,
     ProxyConfig,
@@ -162,6 +163,9 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
     else:
         raise PeFormatError(f"Unsupported Optional Header magic: 0x{magic:04X}")
 
+    # SizeOfImage sits at offset 56 in both PE32 and PE32+ optional headers.
+    size_of_image = struct.unpack_from("<I", data, opt_off + 56)[0]
+
     sec_table_off = opt_off + opt_size
     if sec_table_off + num_sections * 40 > len(data):
         raise PeFormatError("Truncated section header table")
@@ -215,8 +219,16 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
         if span is None:
             raise PeFormatError(f"Out-of-bounds RVA 0x{rva:X} for {label}")
         off, limit = span
-        end = data.find(b"\x00", off, limit)
+        # Cap the scan: a hostile section must not make us materialise (and
+        # later print/emit) a multi-megabyte "export name".
+        scan_limit = min(limit, off + MAX_PE_STRING_LEN + 1)
+        end = data.find(b"\x00", off, scan_limit)
         if end == -1:
+            if scan_limit < limit:
+                raise PeFormatError(
+                    f"{label} at RVA 0x{rva:X} exceeds maximum PE string length "
+                    f"({MAX_PE_STRING_LEN} bytes)"
+                )
             raise PeFormatError(f"Unterminated {label} at RVA 0x{rva:X} exceeds section raw bounds")
         return data[off:end].decode("ascii", errors="replace")
 
@@ -226,6 +238,19 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
     exp_dir_rva, exp_dir_size = struct.unpack_from("<II", data, dd_off)
     if exp_dir_rva == 0 or exp_dir_size < 40:
         raise PeFormatError("PE image has no Export Directory")
+    # The [rva, rva+size) range decides forwarder classification, so an
+    # absurd size must not wrap the 32-bit RVA space or extend past the
+    # mapped image and swallow DATA/code RVAs into fake forwarders.
+    if exp_dir_rva + exp_dir_size > 0x1_0000_0000:
+        raise PeFormatError(
+            f"Export Directory range RVA 0x{exp_dir_rva:X} + size 0x{exp_dir_size:X} "
+            f"overflows the 32-bit RVA space"
+        )
+    if size_of_image and exp_dir_rva + exp_dir_size > size_of_image:
+        raise PeFormatError(
+            f"Export Directory range RVA 0x{exp_dir_rva:X} + size 0x{exp_dir_size:X} "
+            f"exceeds SizeOfImage 0x{size_of_image:X}"
+        )
 
     exp_span = rva_to_offset_and_limit(exp_dir_rva)
     if exp_span is None or exp_span[0] + 40 > exp_span[1]:
@@ -276,10 +301,12 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
             raise PeFormatError("Export AddressOfNameOrdinals table is out of bounds")
         names_off = names_span[0]
         ords_off = ords_span[0]
+        name_rvas = struct.unpack_from(f"<{num_names}I", data, names_off)
+        name_ords = struct.unpack_from(f"<{num_names}H", data, ords_off)
 
         for i in range(num_names):
-            fn_name_rva = struct.unpack_from("<I", data, names_off + i * 4)[0]
-            func_idx = struct.unpack_from("<H", data, ords_off + i * 2)[0]
+            fn_name_rva = name_rvas[i]
+            func_idx = name_ords[i]
             if func_idx >= num_funcs:
                 raise PeFormatError(
                     f"AddressOfNameOrdinals entry {i} points to invalid function index {func_idx}"
@@ -301,9 +328,18 @@ def parse_pe_exports(data: bytes, *, dll_name_hint: str = "target.dll") -> ShimS
     exports: list[ExportSymbol] = []
     if funcs_off is not None:
         exp_end_rva = exp_dir_rva + exp_dir_size
+        func_rvas = struct.unpack_from(f"<{num_funcs}I", data, funcs_off)
         for func_idx in range(num_funcs):
-            fn_rva = struct.unpack_from("<I", data, funcs_off + func_idx * 4)[0]
+            fn_rva = func_rvas[func_idx]
             if fn_rva == 0:
+                if func_idx in idx_to_name:
+                    # A name pointing at an empty EAT slot would silently
+                    # vanish from the shim; refuse instead of dropping it.
+                    raise PeFormatError(
+                        f"Named export {idx_to_name[func_idx]!r} (ordinal "
+                        f"{ordinal_base + func_idx}) points at a null "
+                        f"AddressOfFunctions entry"
+                    )
                 continue
 
             ordinal = ordinal_base + func_idx

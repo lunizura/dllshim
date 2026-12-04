@@ -8,7 +8,7 @@ from typing import Literal
 from dllshim import __version__
 from dllshim.codegen_cpp import _def_stem, generate_shim_project
 from dllshim.errors import DllShimError, ShimValidationError
-from dllshim.models import ShimSpec
+from dllshim.models import ShimSpec, sanitize_display_text as _safe
 from dllshim.oracle import verify_shim_spec
 from dllshim.pe_exports import demangle_hint, parse_pe_exports_file
 from dllshim.report_html import render_html_report
@@ -50,19 +50,21 @@ def _cmd_exports(args: argparse.Namespace) -> int:
         print(spec.to_json())
         return 0
 
+    # Every string below comes from the untrusted binary: sanitize so a
+    # crafted DLL cannot inject terminal escape sequences via `exports`.
     print(
-        f"DLL: {spec.dll_name} | Arch: {spec.arch} | OrdinalBase: {spec.ordinal_base} | "
+        f"DLL: {_safe(spec.dll_name)} | Arch: {spec.arch} | OrdinalBase: {spec.ordinal_base} | "
         f"ImageBase: 0x{spec.image_base:X} | Exports: {len(spec.exports)}"
     )
-    print(f"Default Upstream: {spec.config.upstream_target}")
+    print(f"Default Upstream: {_safe(spec.config.upstream_target)}")
     for sym in spec.exports:
-        name_display = sym.name if sym.name is not None else "<NONAME>"
+        name_display = _safe(sym.name) if sym.name is not None else "<NONAME>"
         hint = demangle_hint(sym.name)
-        hint_suffix = f" ({hint})" if hint else ""
-        fwd_suffix = f" -> {sym.forward_target}" if sym.forward_target else ""
+        hint_suffix = f" ({_safe(hint)})" if hint else ""
+        fwd_suffix = f" -> {_safe(sym.forward_target)}" if sym.forward_target else ""
         print(
             f"  @{sym.ordinal:<4d} [{sym.kind.value.upper():<9s}] "
-            f"{sym.section_name or '-':<8s} 0x{sym.rva:08X}  "
+            f"{_safe(sym.section_name or '-'):<8s} 0x{sym.rva:08X}  "
             f"{name_display}{hint_suffix}{fwd_suffix}"
         )
     return 0
@@ -82,7 +84,7 @@ def _cmd_init_spec(args: argparse.Namespace) -> int:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(payload, encoding="utf-8")
-        print(f"Wrote ShimSpec to {out_path}")
+        print(f"Wrote ShimSpec to {_safe(str(out_path))}")
     else:
         print(payload, end="")
     return 0
@@ -97,9 +99,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         g_status = "PASS" if gate.passed else "FAIL"
         print(f"  [{g_status}] {gate.name}")
         for line in gate.details:
-            print(f"      - {line}")
+            print(f"      - {_safe(line)}")
     for warn in result.warnings:
-        print(f"  [WARN] {warn}")
+        print(f"  [WARN] {_safe(warn)}")
     return 0 if result.passed else 1
 
 
@@ -116,7 +118,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     result = verify_shim_spec(spec, files)
     if not result.passed:
         for err in result.errors:
-            print(f"error: {err}", file=sys.stderr)
+            print(f"error: {_safe(err)}", file=sys.stderr)
         return 1
 
     stem = _def_stem(spec.dll_name)
@@ -124,7 +126,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     for filename, content in files.items():
         (out_dir / filename).write_text(content, encoding="utf-8")
-    print(f"Generated {len(files)} proxy artifact(s) in {out_dir}")
+    print(f"Generated {len(files)} proxy artifact(s) in {_safe(str(out_dir))}")
     return 0
 
 
@@ -137,7 +139,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     out_path = Path(args.output) if args.output else Path(f"{stem}_inspector.html")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")
-    print(f"Wrote HTML5 inspector report to {out_path}")
+    print(f"Wrote HTML5 inspector report to {_safe(str(out_path))}")
     return 0
 
 
@@ -197,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except (DllShimError, OSError) as exc:
-        print(f"dllshim error: {exc}", file=sys.stderr)
+        print(f"dllshim error: {_safe(str(exc))}", file=sys.stderr)
         return 1
 
 

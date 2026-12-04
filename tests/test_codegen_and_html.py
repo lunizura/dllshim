@@ -171,16 +171,57 @@ def test_codegen_rejects_cmake_and_def_injection_while_preserving_valid_symbols(
         with pytest.raises(ShimValidationError):
             generate_shim_project(bad_spec)
 
+    # MSVC template-instantiation manglings legitimately contain '$' and
+    # must generate cleanly (regression: '$' used to be rejected outright).
+    template_spec = ShimSpec(
+        dll_name="tmpl.dll",
+        arch="x64",
+        ordinal_base=1,
+        image_base=0x180000000,
+        config=ProxyConfig(mode="trace", upstream_target="tmpl_orig.dll"),
+        exports=[
+            ExportSymbol(
+                ordinal=1,
+                name="??0?$basic_string@DU?$char_traits@D@std@@QAE@XZ",
+                rva=0x1000,
+                kind=ExportKind.CODE,
+            ),
+            ExportSymbol(
+                ordinal=2,
+                name="FwdTmpl",
+                rva=0x2000,
+                kind=ExportKind.FORWARDED,
+                forward_target="OTHER.??0?$Foo@H@@QAE@XZ",
+            ),
+        ],
+    )
+    assert verify_shim_spec(template_spec).passed is True
+
     for bad_sym in (
         "Foo\nBar",
         'Foo"Bar',
         "Foo;Bar",
-        "Foo$Bar",
         "Foo(Bar)",
         "Foo`Bar",
         "Foo{Bar}",
         "Foo Bar",
         "Foo\x00Bar",
+        "Foo\x1b[31mBar",
+        "Foo\x9bBar",
+        "Foo#Bar",
+        "Foo/Bar",
+        "Foo:Bar",
+        "Foo[1]",
+        "Foo|Bar",
+        "Foo%Bar",
+        "Foo&Bar",
+        "Foo*Bar",
+        "Foo,Bar",
+        "Foo!Bar",
+        "Foo~Bar",
+        "Foo\\Bar",
+        "FooéBar",
+        "Foo�Bar",
     ):
         bad_name_spec = ShimSpec(
             dll_name="ok.dll",

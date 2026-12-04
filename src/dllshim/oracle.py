@@ -350,12 +350,14 @@ def _check_gate2_safety(spec: ShimSpec, files: dict[str, str]) -> GateResult:
                 f"{sym.name or f'#{sym.ordinal}'}"
             )
         if sym.kind == ExportKind.FORWARDED and sym.forward_target:
-            fwd_mod = (
-                sym.forward_target.rsplit(".", 1)[0]
-                if "." in sym.forward_target
-                else sym.forward_target
-            )
-            if _is_self_forwarding_loop(spec.dll_name, fwd_mod):
+            # The loader splits Module.Symbol at the first dot, while a
+            # module spelled with its extension (foo.dll.Bar) splits at the
+            # last; check both readings for a self-forwarding loop.
+            fwd_candidates = {sym.forward_target}
+            if "." in sym.forward_target:
+                fwd_candidates.add(sym.forward_target.split(".", 1)[0])
+                fwd_candidates.add(sym.forward_target.rsplit(".", 1)[0])
+            if any(_is_self_forwarding_loop(spec.dll_name, cand) for cand in fwd_candidates):
                 details.append(
                     f"Self-forwarding loader loop in FORWARDED export "
                     f"{sym.name or f'#{sym.ordinal}'}: dll_name={spec.dll_name!r} -> "

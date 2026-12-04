@@ -17,6 +17,13 @@ class SyntheticExport:
     data_value: int = 0
 
 
+def _ascii_bytes(value: str, label: str) -> bytes:
+    try:
+        return value.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise PeFormatError(f"{label} must be ASCII for a PE export string: {value!r}") from exc
+
+
 def _align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) // alignment * alignment
 
@@ -112,7 +119,7 @@ def build_synthetic_dll(
     num_funcs = max((sym.ordinal - ordinal_base + 1 for sym in exports), default=0)
     named_exports = sorted(
         (sym for sym in exports if sym.name is not None),
-        key=lambda s: s.name.encode("ascii"),  # type: ignore[union-attr]
+        key=lambda s: _ascii_bytes(s.name or "", "export name"),
     )
     num_names = len(named_exports)
 
@@ -123,20 +130,20 @@ def build_synthetic_dll(
 
     strings_buf = bytearray()
     dll_name_rel = len(strings_buf)
-    strings_buf.extend(dll_name.encode("ascii") + b"\x00")
+    strings_buf.extend(_ascii_bytes(dll_name, "dll_name") + b"\x00")
 
     name_rel_offsets: dict[int, int] = {}
     for sym in named_exports:
         assert sym.name is not None
         name_rel_offsets[sym.ordinal] = len(strings_buf)
-        strings_buf.extend(sym.name.encode("ascii") + b"\x00")
+        strings_buf.extend(_ascii_bytes(sym.name, "export name") + b"\x00")
 
     fwd_rel_offsets: dict[int, int] = {}
     for sym in exports:
         if sym.kind == ExportKind.FORWARDED:
             assert sym.forward_target is not None
             fwd_rel_offsets[sym.ordinal] = len(strings_buf)
-            strings_buf.extend(sym.forward_target.encode("ascii") + b"\x00")
+            strings_buf.extend(_ascii_bytes(sym.forward_target, "forward_target") + b"\x00")
 
     tables_base = exp_dir_struct_size
     funcs_table_off = tables_base
