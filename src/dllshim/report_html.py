@@ -13,7 +13,9 @@ from dllshim.pe_exports import demangle_hint
 def _esc(value: object) -> str:
     # HTML-escape for markup safety and strip raw control characters so the
     # report file itself cannot smuggle terminal escapes when cat'ed/grep'ed.
-    return html.escape(sanitize_display_text(str(value)), quote=True)
+    return html.escape(
+        sanitize_display_text(str(value), preserve_whitespace=True), quote=True
+    )
 
 
 def _routing_badge_and_target(spec: ShimSpec, sym: ExportSymbol) -> tuple[str, str, str]:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dllshim"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency x64 PE32+ proxy DLL, NONAME/DATA/forwarder-safe shim, and live JSONL Win64 API tracer compiler"
 readme = "README.md"
 requires-python = ">=3.10"

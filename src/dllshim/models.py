@@ -29,28 +29,36 @@ _SAFE_DLL_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 _SAFE_EXPORT_NAME_RE = re.compile(r"^[A-Za-z0-9_?@$.\-]+$")
 _SAFE_FORWARD_MODULE_RE = re.compile(r"^[A-Za-z0-9_.\-+]+$")
 _SAFE_UPSTREAM_RE = re.compile(r"^[A-Za-z0-9_.\-+~\\/:?]+$")
-_BIDI_CONTROL_CHARS: frozenset[str] = frozenset(
-    "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"
+_UNSAFE_DISPLAY_RE = re.compile(
+    "[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f"
+    "\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069"
+    "\ufeff\ufff9-\ufffb]"
+)
+_UNSAFE_DISPLAY_WS_RE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u180e"
+    "\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064"
+    "\u2066-\u2069\ufeff\ufff9-\ufffb]"
 )
 
 
-def sanitize_display_text(value: str) -> str:
+def _escape_display_match(match: re.Match[str]) -> str:
+    code = ord(match.group(0))
+    return f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}"
+
+
+def sanitize_display_text(value: str, *, preserve_whitespace: bool = False) -> str:
     """Escape control/bidi characters so untrusted PE strings are terminal-safe.
 
     Export names, DLL names, section names and forwarder strings come from an
     untrusted binary; printing them raw lets a crafted DLL inject ANSI/OSC
     escape sequences (colour, hyperlinks, title changes) into the analyst's
-    terminal. Non-printable characters are rendered as visible \\xNN/\\uNNNN.
+    terminal. Unsafe characters are rendered as visible \\xNN/\\uNNNN.
+    With preserve_whitespace, tab/newline/carriage-return survive (for
+    multi-line HTML code blocks); single-line terminal output escapes them
+    so a name cannot forge extra output lines.
     """
-    out: list[str] = []
-    for ch in value:
-        if ch == " " or (ch.isprintable() and ch not in _BIDI_CONTROL_CHARS):
-            out.append(ch)
-        elif ord(ch) <= 0xFF:
-            out.append(f"\\x{ord(ch):02x}")
-        else:
-            out.append(f"\\u{ord(ch):04x}")
-    return "".join(out)
+    pattern = _UNSAFE_DISPLAY_WS_RE if preserve_whitespace else _UNSAFE_DISPLAY_RE
+    return pattern.sub(_escape_display_match, value)
 
 
 def extract_pe_basename(value: str) -> str:

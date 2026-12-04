@@ -46,81 +46,53 @@ _DLLMAIN_SIG_RE = re.compile(r"\bDllMain\s*\([^)]*\)\s*\{")
 _LOADLIBRARY_CALL_RE = re.compile(
     r"\b(?:LoadLibrary(?:Ex)?[AW]?|load_upstream_dll|resolve_export)\s*\("
 )
-_RAW_STR_START_RE = re.compile(r'(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(')
+_WRAPPER_SIG_RE = re.compile(r"__shim_wrap_(\d+)\(")
+
+
+# Plain-code chunks are consumed in bulk (last-but-one alternative) so the
+# tokenizer does not attempt every branch at every identifier letter; that
+# cost ~0.13s/MB on generated wrapper code. Raw-string prefixes (u8R, LR)
+# are left as plain text before the R"..." token, which is harmless for
+# brace/LoadLibrary scanning.
+_CPP_TOKEN_RE = re.compile(
+    r"""
+    //[^\n]*                               # line comment
+    | /\*.*?\*/                           # block comment
+    | /\*.*                                # unterminated block comment
+    | R"([^\s()\\]{0,16})\(.*?\)\1"   # raw string literal
+    | R"[^\s()\\]{0,16}\(.*             # unterminated raw string
+    | "[^"\\]*(?:\\.[^"\\]*)*"        # string literal
+    | "[^"\\]*(?:\\.[^"\\]*)*\\?    # unterminated string literal
+    | '[^'\\]*(?:\\.[^'\\]*)*'        # character literal
+    | '[^'\\]*(?:\\.[^'\\]*)*\\?    # unterminated character literal
+    | [^/"'R]+                              # plain code chunk
+    | .                                     # single plain character
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
 
 def _strip_cpp_comments_and_literals(cpp_text: str) -> str:
-    """Strip C/C++ comments and string/character literal contents while preserving line breaks."""
-    out: list[str] = []
-    i = 0
-    n = len(cpp_text)
-    while i < n:
-        ch = cpp_text[i]
+    """Strip C/C++ comments and string/character literal contents.
 
-        # Line comment // ...
-        if ch == "/" and i + 1 < n and cpp_text[i + 1] == "/":
-            i += 2
-            while i < n and cpp_text[i] != "\n":
-                i += 1
-            out.append(" ")
-            continue
+    Line breaks inside block comments are preserved; literals collapse to
+    "" / ''. Regex-tokenized in one pass: the previous char-by-char Python
+    loop cost ~0.6s per MB of generated wrapper code during verification.
+    """
 
-        # Block comment /* ... */
-        if ch == "/" and i + 1 < n and cpp_text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (cpp_text[i] == "*" and cpp_text[i + 1] == "/"):
-                if cpp_text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i = min(i + 2, n)
-            out.append(" ")
-            continue
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith("//"):
+            return " "
+        if token.startswith("/*"):
+            return " " + "\n" * token.count("\n")
+        if token.startswith("'"):
+            return "''"
+        if token.startswith('"') or token.startswith('R"'):
+            return '""'
+        return token
 
-        # C++ raw string literal: R"delim(...)delim" (with optional L/u/U/u8 prefix)
-        if ch in ("R", "L", "u", "U"):
-            raw_m = _RAW_STR_START_RE.match(cpp_text, i)
-            if raw_m is not None:
-                delim = raw_m.group(1)
-                close_seq = f'){delim}"'
-                close_idx = cpp_text.find(close_seq, raw_m.end())
-                out.append('""')
-                if close_idx == -1:
-                    break
-                i = close_idx + len(close_seq)
-                continue
-
-        # Normal string literal "..."
-        if ch == '"':
-            out.append('""')
-            i += 1
-            while i < n:
-                if cpp_text[i] == "\\":
-                    i += 2
-                    continue
-                if cpp_text[i] == '"':
-                    i += 1
-                    break
-                i += 1
-            continue
-
-        # Character literal '...'
-        if ch == "'":
-            out.append("''")
-            i += 1
-            while i < n:
-                if cpp_text[i] == "\\":
-                    i += 2
-                    continue
-                if cpp_text[i] == "'":
-                    i += 1
-                    break
-                i += 1
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)
+    return _CPP_TOKEN_RE.sub(_replace, cpp_text)
 
 
 def _extract_dllmain_bodies(cpp_text: str) -> list[str | None]:
@@ -333,20 +305,23 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
     if not cpp_text.strip():
         details.append("Missing or empty proxy_main.cpp for wrapper verification")
     else:
+        # One regex pass collecting every wrapper ordinal. The previous
+        # per-export substring scan was O(exports x cpp_size): verifying a
+        # 20k-export DLL took ~100s.
+        wrapper_ordinals = {int(m) for m in _WRAPPER_SIG_RE.findall(cpp_text)}
         for ord_num, sym in expected_by_ord.items():
             wrapper_sig = f"__shim_wrap_{ord_num}("
             if is_symbol_traced(spec, sym):
-                if wrapper_sig not in cpp_text:
+                if ord_num not in wrapper_ordinals:
                     details.append(
                         f"Traced export @{ord_num} missing wrapper definition {wrapper_sig} "
                         f"in proxy_main.cpp"
                     )
-            else:
-                if wrapper_sig in cpp_text:
-                    details.append(
-                        f"Untraced/{sym.kind.value} export @{ord_num} has forbidden wrapper "
-                        f"{wrapper_sig} in proxy_main.cpp"
-                    )
+            elif ord_num in wrapper_ordinals:
+                details.append(
+                    f"Untraced/{sym.kind.value} export @{ord_num} has forbidden wrapper "
+                    f"{wrapper_sig} in proxy_main.cpp"
+                )
 
     passed = len(details) == 0
     if passed:

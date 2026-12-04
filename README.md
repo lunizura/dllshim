@@ -3,7 +3,7 @@
 [![CI](https://github.com/lunizura/dllshim/actions/workflows/ci.yml/badge.svg)](https://github.com/lunizura/dllshim/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-HTML5%20Inspector-38bdf8)](https://lunizura.github.io/dllshim/)
 
-**Zero-dependency x64 PE32+ Export Directory analyzer, `NONAME`/`DATA`/forwarder-safe proxy DLL & CMake compiler, zero-MASM Win64 C++20 live JSONL API tracer, 3-Gate Fidelity Oracle, and dark-mode HTML5 inspector.**
+**Zero-dependency x64 PE32+ Export Directory analyzer, `NONAME`/`DATA`/forwarder/alias-safe proxy DLL & CMake compiler, zero-MASM Win64 C++20 live JSONL API tracer, 3-Gate Fidelity Oracle, and dark-mode HTML5 inspector.**
 
 **[Launch Live Interactive HTML5 Demo ->](https://lunizura.github.io/dllshim/)**
 
@@ -16,6 +16,8 @@
 - **100% Python stdlib runtime** (`dependencies = []`, Python `>=3.10`) — no `pefile`, `lief`, or `capstone`.
 - **Zero-MASM Win64 C++20 interception** — clean `extern "C"` wrappers aliased via `.def` export mappings, supporting arbitrary C++ mangled symbols (`?CreateEngine@sim@@YAPEAXH@Z`) and ordinal-only `NONAME` exports.
 - **OS-Loader-Safe Routing** — `.data`/`.rdata` `DATA` exports and chained forwarders (`NTDLL.RtlAllocHeap`) remain strictly OS-loader forwarded with `DATA` preservation, never wrapped in function thunks.
+- **Alias-Safe** — several names bound to one ordinal/RVA (renamed APIs kept for compatibility) are preserved end-to-end: each alias gets its own `.def` line, forwards to its own upstream name, and shares the traced wrapper; a trace filter matching any alias traces the ordinal.
+- **Hostile-DLL Safe** — export/DLL/section/forwarder strings from an untrusted binary are terminal-sanitized in CLI/HTML output (no ANSI/OSC escape injection), symbol names are validated against a strict `.def`-safe charset (MSVC template manglings with `$` included), and malformed export directories (size overflow past `SizeOfImage`, names pointing at null EAT slots, oversized strings) are rejected loudly instead of silently dropped.
 - **Loader-Lock & Loop Safe** — lazy `LoadLibraryW` resolution outside `DllMain`, `\\\\.\\GLOBALROOT\\SystemRoot\\System32\\...` system DLL loop escape, and `thread_local` recursion protection in the JSONL tracer.
 
 ---
@@ -45,6 +47,7 @@ PE32+/PE32 DLL ──▶ pe_exports.py (EAT + OrdinalBase + NONAME + DATA + Forw
 | `CODE` (`NONAME` ordinal-only) | OS loader forward (`mod.#ord`) | C++20 `__shim_wrap_<ord>` + JSONL trace | `__noname_traced_<ord> = __shim_wrap_<ord> @ord NONAME` |
 | `DATA` (`.data` / `.rdata`) | OS loader forward + `DATA` | OS loader forward + `DATA` (never wrapped!) | `Sym = mod.Sym @ord DATA` |
 | `FORWARDED` (chained) | Preserved verbatim (`NTDLL.RtlAllocHeap`) | Preserved verbatim | `Sym = NTDLL.RtlAllocHeap @ord` |
+| Alias names (same ordinal) | One `.def` line per name, each forwarding to its own upstream name | All aliases share the ordinal's wrapper | `Alias = __shim_wrap_<ord> @ord` |
 
 ### Building with MSVC (`lib.exe` + `cl.exe`) or CMake
 

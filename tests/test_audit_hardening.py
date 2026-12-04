@@ -262,3 +262,34 @@ def test_seeded_mutation_fuzz_never_crashes() -> None:
         verify_shim_spec(spec, files)
         render_html_report(spec, generated_files=files)
         spec.to_json()
+
+
+def test_html_code_tabs_preserve_newlines() -> None:
+    spec = parse_pe_exports(build_synthetic_dll(dll_name="tabs.dll"))
+    files = generate_shim_project(spec)
+    page = render_html_report(spec, generated_files=files)
+    # Generated artifacts must render as readable multi-line code, not as
+    # literal \x0a escapes (sanitization preserves whitespace in HTML).
+    assert "InitEngine = tabs_orig.InitEngine" in page
+    assert "\\x0a" not in page
+
+
+def test_large_export_surface_verifies_quickly() -> None:
+    # Regression: Gate 1 used to substring-scan the whole proxy_main.cpp per
+    # export and Gate 2 stripped C++ char-by-char in Python, so verifying
+    # 8k exports took ~23s (20k: ~100s). Both are linear now (<1s here);
+    # the bound is deliberately generous for slow CI machines.
+    import time
+
+    exports = [
+        SyntheticExport(ordinal=i + 1, name=f"Func{i:05d}", kind=ExportKind.CODE)
+        for i in range(8000)
+    ]
+    spec = parse_pe_exports(build_synthetic_dll(dll_name="big.dll", exports=exports))
+    spec.config.mode = "trace"
+    start = time.monotonic()
+    files = generate_shim_project(spec)
+    result = verify_shim_spec(spec, files)
+    elapsed = time.monotonic() - start
+    assert result.passed is True
+    assert elapsed < 10.0, f"generate+verify of 8000 exports took {elapsed:.1f}s"
