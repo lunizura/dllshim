@@ -1,8 +1,17 @@
 # dllshim
 
 [![CI](https://github.com/lunizura/dllshim/actions/workflows/ci.yml/badge.svg)](https://github.com/lunizura/dllshim/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-HTML5%20Inspector-38bdf8)](https://lunizura.github.io/dllshim/)
 
 **Zero-dependency x64 PE32+ Export Directory analyzer, `NONAME`/`DATA`/forwarder-safe proxy DLL & CMake compiler, zero-MASM Win64 C++20 live JSONL API tracer, 3-Gate Fidelity Oracle, and dark-mode HTML5 inspector.**
+
+**[Launch Live Interactive HTML5 Demo ->](https://lunizura.github.io/dllshim/)**
+
+<p align="center">
+  <a href="https://lunizura.github.io/dllshim/">
+    <img src="docs/preview.png" alt="dllshim Interactive HTML5 Inspector" width="100%">
+  </a>
+</p>
 
 - **100% Python stdlib runtime** (`dependencies = []`, Python `>=3.10`) — no `pefile`, `lief`, or `capstone`.
 - **Zero-MASM Win64 C++20 interception** — clean `extern "C"` wrappers aliased via `.def` export mappings, supporting arbitrary C++ mangled symbols (`?CreateEngine@sim@@YAPEAXH@Z`) and ordinal-only `NONAME` exports.
@@ -50,6 +59,14 @@ The generated `CMakeLists.txt` automates this two-step for MSVC and uses `<stem>
 
 ---
 
+## Installation
+
+```bash
+pip install git+https://github.com/lunizura/dllshim.git
+# Or install from a local clone:
+pip install -e .
+```
+
 ## CLI Quickstart
 
 ```bash
@@ -75,3 +92,17 @@ Set `DLLSHIM_TRACE_PATH` at runtime to redirect JSONL trace output:
 ```powershell
 $env:DLLSHIM_TRACE_PATH = "C:\temp\api_trace.jsonl"
 ```
+
+---
+
+## Part of the Binary, Reverse Engineering & 3D Toolkit
+
+| Tool | Focus | Live Demo |
+| :--- | :--- | :---: |
+| [`glbdiff`](https://github.com/lunizura/glbdiff) | Semantic diff, CI budget gate & 3D HTML5 inspector for glTF/GLB assets | [Live Demo](https://lunizura.github.io/glbdiff/) |
+| [`patchradar`](https://github.com/lunizura/patchradar) | PE32+/ELF64 semantic binary patch differ, 1-day CVE triage & SARIF gate | [Live Demo](https://lunizura.github.io/patchradar/) |
+| [`wirespec`](https://github.com/lunizura/wirespec) | PCAP/PCAPNG protocol RE -> Wireshark Lua, Kaitai `.ksy` & C++20 dissectors | [Live Demo](https://lunizura.github.io/wirespec/) |
+| [`codecforge`](https://github.com/lunizura/codecforge) | Infer unknown binary formats -> round-trip-verified Python/C++20/Kaitai codecs | [Live Demo](https://lunizura.github.io/codecforge/) |
+| **`dllshim`** | NONAME/DATA-safe x64 Windows proxy DLLs & Win64 C++20 live JSONL API tracers | [Live Demo](https://lunizura.github.io/dllshim/) |
+| [`structforge`](https://github.com/lunizura/structforge) | PE64/ELF64 RTTI & VTable harvester, heap-dump struct recovery & C++20 SDKs | [Live Demo](https://lunizura.github.io/structforge/) |
+| [`sigforge`](https://github.com/lunizura/sigforge) | Compiler-resilient x86-64 AOB signature synthesis & AVX2 C++20 scanners | [Live Demo](https://lunizura.github.io/sigforge/) |

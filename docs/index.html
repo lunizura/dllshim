@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dllshim Inspector — engine_api.dll</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-2: #0b1220;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --purple: #a855f7;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .container { max-width: 1320px; margin: 0 auto; }
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 20px;
+  }
+  .title { font-size: 1.4rem; font-weight: 700; margin: 0; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
+  .status-pill {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 0.85rem;
+    letter-spacing: 0.03em;
+  }
+  .status-pass { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4); }
+  .status-fail { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .stat-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+  .section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 20px;
+  }
+  .section h2 { margin: 0 0 12px 0; font-size: 1.05rem; }
+  .gates-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+  }
+  .gate-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .gate-title { font-weight: 600; font-size: 0.92rem; margin-bottom: 6px; }
+  .gate-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.84rem; }
+  .ok { color: #4ade80; font-weight: 700; margin-right: 6px; }
+  .err { color: #f87171; font-weight: 700; margin-right: 6px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .sym-name { color: #f8fafc; word-break: break-all; }
+  .hint { color: var(--accent); font-size: 0.78rem; margin-top: 2px; }
+  .muted { color: var(--muted); }
+  .wrap-cell { word-break: break-all; max-width: 420px; }
+  .kind-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #0f172a;
+    border: 1px solid var(--border);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .badge {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .badge-traced { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4); }
+  .badge-forward { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+  .badge-data { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+  .badge-chain { background: rgba(168, 85, 247, 0.16); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .tab-btn {
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-family: ui-monospace, monospace;
+    font-size: 0.84rem;
+  }
+  .tab-btn.active {
+    color: var(--text);
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.12);
+  }
+  .code-panel {
+    display: none;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.83rem;
+    line-height: 1.45;
+    margin: 0;
+  }
+  .code-panel.active { display: block; }
+  .trace-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.83rem;
+    margin: 0;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header class="header">
+    <div>
+      <h1 class="title">dllshim Export Surface &amp; Proxy Routing Inspector</h1>
+      <div class="subtitle">
+        Target: <span class="mono">engine_api.dll</span> &bull;
+        Arch: <span class="mono">x64</span> &bull;
+        Mode: <span class="mono">forward</span> &bull;
+        OrdinalBase: <span class="mono">10</span> &bull;
+        Upstream: <span class="mono">engine_api_orig.dll</span>
+      </div>
+    </div>
+    <div class="status-pill status-pass">ORACLE PASS (100.0/100)</div>
+  </header>
+
+  <section class="stats">
+    <div class="stat-card"><div class="stat-label">Total Exports</div><div class="stat-val">5</div></div>
+    <div class="stat-card"><div class="stat-label">Traced (Win64 C++20)</div><div class="stat-val">0</div></div>
+    <div class="stat-card"><div class="stat-label">DATA Protected</div><div class="stat-val">1</div></div>
+    <div class="stat-card"><div class="stat-label">Chained Forwarders</div><div class="stat-val">1</div></div>
+    <div class="stat-card"><div class="stat-label">NONAME Ordinals</div><div class="stat-val">1</div></div>
+  </section>
+
+  <section class="section">
+    <h2>3-Gate Fidelity &amp; Loop-Safety Oracle</h2>
+    <div class="gates-grid"><div class="gate-card"><div class="gate-title"><span class="ok">PASS</span> Gate 1: Export Coverage &amp; Bijection</div><ul class="gate-list"><li>Verified 1:1 bijection for 5 export(s)</li></ul></div><div class="gate-card"><div class="gate-title"><span class="ok">PASS</span> Gate 2: Loader-Loop &amp; Loader-Lock Safety</div><ul class="gate-list"><li>No loader loops, no DllMain LoadLibrary calls, DATA/FORWARDED protected</li></ul></div><div class="gate-card"><div class="gate-title"><span class="ok">PASS</span> Gate 3: Synthetic Edge-Case Stress Matrix</div><ul class="gate-list"><li>All 5 PE export edge classes passed (100.0/100.0)</li></ul></div></div>
+  </section>
+
+  <section class="section">
+    <h2>Export Routing Matrix</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Ordinal</th>
+            <th>Export Symbol</th>
+            <th>Kind</th>
+            <th>Section</th>
+            <th>RVA</th>
+            <th>Route</th>
+            <th>Target / Wrapper</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="mono">@10</td><td><code class="sym-name">InitEngine</code></td><td><span class="kind-pill">CODE</span></td><td class="mono">.text</td><td class="mono">0x00001010</td><td><span class="badge badge-forward">OS_FORWARD</span></td><td class="mono wrap-cell">engine_api_orig.InitEngine</td></tr><tr><td class="mono">@11</td><td><code class="sym-name">?CreateEngine@sim@@YAPEAXH@Z</code><div class="hint">sim::CreateEngine(...)</div></td><td><span class="kind-pill">CODE</span></td><td class="mono">.text</td><td class="mono">0x00001020</td><td><span class="badge badge-forward">OS_FORWARD</span></td><td class="mono wrap-cell">engine_api_orig.?CreateEngine@sim@@YAPEAXH@Z</td></tr><tr><td class="mono">@13</td><td><span class="muted"><em>&lt;NONAME&gt;</em></span></td><td><span class="kind-pill">CODE</span></td><td class="mono">.text</td><td class="mono">0x00001030</td><td><span class="badge badge-forward">OS_FORWARD</span></td><td class="mono wrap-cell">engine_api_orig.#13</td></tr><tr><td class="mono">@14</td><td><code class="sym-name">g_EngineVersion</code></td><td><span class="kind-pill">DATA</span></td><td class="mono">.data</td><td class="mono">0x00003000</td><td><span class="badge badge-data">DATA_FORWARD</span></td><td class="mono wrap-cell">engine_api_orig.g_EngineVersion [DATA]</td></tr><tr><td class="mono">@15</td><td><code class="sym-name">SleepForward</code></td><td><span class="kind-pill">FORWARDED</span></td><td class="mono">.rdata</td><td class="mono">0x000020AC</td><td><span class="badge badge-chain">CHAIN_FORWARD</span></td><td class="mono wrap-cell">KERNEL32.Sleep</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Live JSONL API Trace Preview (<span class="mono">dllshim_trace.jsonl</span>)</h2>
+    <pre class="trace-box"><code>// No exports are routed to active C++20 tracing in current configuration.
+// Switch config.mode to &#x27;trace&#x27; on an x64 target to emit Win64 JSONL call records.</code></pre>
+  </section>
+
+  <section class="section">
+    <h2>Generated Proxy Artifacts (.def / C++20 / CMake)</h2>
+    <div class="tabs"><button type="button" class="tab-btn active" data-tab-idx="0">engine_api.def</button><button type="button" class="tab-btn" data-tab-idx="1">proxy_main.cpp</button><button type="button" class="tab-btn" data-tab-idx="2">CMakeLists.txt</button><button type="button" class="tab-btn" data-tab-idx="3">proxy_shim.hpp</button></div>
+    <pre class="code-panel active" data-panel-idx="0"><code>LIBRARY &quot;engine_api.dll&quot;
+EXPORTS
+    InitEngine = engine_api_orig.InitEngine @10
+    ?CreateEngine@sim@@YAPEAXH@Z = engine_api_orig.?CreateEngine@sim@@YAPEAXH@Z @11
+    __noname_pass_13 = engine_api_orig.#13 @13 NONAME
+    g_EngineVersion = engine_api_orig.g_EngineVersion @14 DATA
+    SleepForward = KERNEL32.Sleep @15
+</code></pre><pre class="code-panel" data-panel-idx="1"><code>#include &quot;proxy_shim.hpp&quot;
+
+#ifdef _WIN32
+BOOL APIENTRY DllMain(HMODULE hMod, DWORD reason, LPVOID /*lpReserved*/) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        ::DisableThreadLibraryCalls(hMod);
+    }
+    return TRUE;
+}
+#endif
+</code></pre><pre class="code-panel" data-panel-idx="2"><code>cmake_minimum_required(VERSION 3.20)
+project(engine_api_proxy LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    # Compile .def forwarders via lib.exe into .exp so link.exe does not reject
+    # external DLL forwarder targets with LNK2001.
+    set(DLLSHIM_EXP_FILE &quot;${CMAKE_CURRENT_BINARY_DIR}/engine_api_exports.exp&quot;)
+    set(DLLSHIM_IMP_LIB &quot;${CMAKE_CURRENT_BINARY_DIR}/engine_api_exports.lib&quot;)
+    add_custom_command(
+        OUTPUT &quot;${DLLSHIM_EXP_FILE}&quot; &quot;${DLLSHIM_IMP_LIB}&quot;
+        COMMAND lib.exe /nologo &quot;/DEF:${CMAKE_CURRENT_SOURCE_DIR}/engine_api.def&quot;
+                /MACHINE:X64 &quot;/OUT:${DLLSHIM_IMP_LIB}&quot;
+        DEPENDS &quot;${CMAKE_CURRENT_SOURCE_DIR}/engine_api.def&quot;
+        COMMENT &quot;Compiling engine_api.def export forwarders into .exp&quot;
+        VERBATIM
+    )
+    set_source_files_properties(&quot;${DLLSHIM_EXP_FILE}&quot; PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    add_library(engine_api SHARED proxy_main.cpp &quot;${DLLSHIM_EXP_FILE}&quot;)
+    target_compile_options(engine_api PRIVATE /W4 /EHsc /utf-8)
+else()
+    add_library(engine_api SHARED proxy_main.cpp &quot;engine_api.def&quot;)
+    set_target_properties(engine_api PROPERTIES PREFIX &quot;&quot;)
+    target_compile_options(engine_api PRIVATE -Wall -Wextra)
+endif()
+
+set_target_properties(engine_api PROPERTIES OUTPUT_NAME &quot;engine_api&quot;)
+</code></pre><pre class="code-panel" data-panel-idx="3"><code>#pragma once
+
+#ifndef DLLSHIM_GEN_RUNTIME_HELPERS
+#define DLLSHIM_GEN_RUNTIME_HELPERS
+
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+
+#ifdef _WIN32
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include &lt;windows.h&gt;
+
+#include &lt;cstdio&gt;
+#include &lt;cstring&gt;
+#include &lt;mutex&gt;
+#include &lt;string&gt;
+
+namespace dllshim_rt {
+
+inline constexpr wchar_t kUpstreamDllPath[] = L&quot;engine_api_orig.dll&quot;;
+inline constexpr char kDefaultTracePath[] = &quot;dllshim_trace.jsonl&quot;;
+
+inline std::mutex&amp; trace_mutex() noexcept {
+    static std::mutex mtx;
+    return mtx;
+}
+
+inline std::atomic&lt;std::uint64_t&gt;&amp; trace_seq() noexcept {
+    static std::atomic&lt;std::uint64_t&gt; seq{0};
+    return seq;
+}
+
+inline HMODULE load_upstream_dll() noexcept {
+    static std::once_flag once;
+    static HMODULE mod = nullptr;
+    std::call_once(once, []() {
+        mod = ::LoadLibraryW(kUpstreamDllPath);
+    });
+    return mod;
+}
+
+inline void* resolve_export(const char* name, std::uint16_t ordinal) noexcept {
+    HMODULE mod = load_upstream_dll();
+    if (!mod) {
+        return nullptr;
+    }
+    LPCSTR proc = name
+        ? name
+        : reinterpret_cast&lt;LPCSTR&gt;(static_cast&lt;std::uintptr_t&gt;(ordinal));
+    return reinterpret_cast&lt;void*&gt;(::GetProcAddress(mod, proc));
+}
+
+inline void append_json_escaped(std::string&amp; out, const char* s) {
+    if (!s) {
+        return;
+    }
+    for (const unsigned char* p = reinterpret_cast&lt;const unsigned char*&gt;(s); *p != 0; ++p) {
+        const unsigned char c = *p;
+        if (c == &#x27;\\&#x27;) {
+            out += &quot;\\\\&quot;;
+        } else if (c == &#x27;&quot;&#x27;) {
+            out += &quot;\\\&quot;&quot;;
+        } else if (c == &#x27;\n&#x27;) {
+            out += &quot;\\n&quot;;
+        } else if (c == &#x27;\r&#x27;) {
+            out += &quot;\\r&quot;;
+        } else if (c == &#x27;\t&#x27;) {
+            out += &quot;\\t&quot;;
+        } else if (c &lt; 0x20) {
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), &quot;\\u%04x&quot;, static_cast&lt;unsigned int&gt;(c));
+            out += buf;
+        } else {
+            out.push_back(static_cast&lt;char&gt;(c));
+        }
+    }
+}
+
+inline void log_api_call(
+    const char* exp_name,
+    std::uint32_t ord,
+    std::uint64_t rcx,
+    std::uint64_t rdx,
+    std::uint64_t r8,
+    std::uint64_t r9,
+    std::uint64_t ret_rax) noexcept {
+    thread_local bool in_trace = false;
+    if (in_trace) {
+        return;
+    }
+    struct RecursionGuard {
+        bool&amp; active;
+        DWORD saved_error;
+        explicit RecursionGuard(bool&amp; flag) noexcept
+            : active(flag), saved_error(::GetLastError()) {
+            active = true;
+        }
+        ~RecursionGuard() noexcept {
+            active = false;
+            ::SetLastError(saved_error);
+        }
+    } guard(in_trace);
+
+    try {
+        char env_path[1024]{};
+        const DWORD env_len = ::GetEnvironmentVariableA(
+            &quot;DLLSHIM_TRACE_PATH&quot;, env_path, static_cast&lt;DWORD&gt;(sizeof(env_path)));
+        const char* log_path =
+            (env_len &gt; 0 &amp;&amp; env_len &lt; sizeof(env_path)) ? env_path : kDefaultTracePath;
+
+        const std::uint64_t seq = trace_seq().fetch_add(1, std::memory_order_relaxed) + 1;
+        const DWORD tid = ::GetCurrentThreadId();
+
+        std::string line;
+        line.reserve(256);
+        char prefix[128];
+        std::snprintf(
+            prefix,
+            sizeof(prefix),
+            &quot;{\&quot;seq\&quot;:%llu,\&quot;tid\&quot;:%lu,\&quot;ordinal\&quot;:%u,\&quot;func\&quot;:\&quot;&quot;,
+            static_cast&lt;unsigned long long&gt;(seq),
+            static_cast&lt;unsigned long&gt;(tid),
+            static_cast&lt;unsigned int&gt;(ord));
+        line += prefix;
+        append_json_escaped(line, exp_name ? exp_name : &quot;&quot;);
+
+        char regs[192];
+        std::snprintf(
+            regs,
+            sizeof(regs),
+            &quot;\&quot;,\&quot;rcx\&quot;:\&quot;0x%llx\&quot;,\&quot;rdx\&quot;:\&quot;0x%llx\&quot;,&quot;
+            &quot;\&quot;r8\&quot;:\&quot;0x%llx\&quot;,\&quot;r9\&quot;:\&quot;0x%llx\&quot;,\&quot;ret\&quot;:\&quot;0x%llx\&quot;}\n&quot;,
+            static_cast&lt;unsigned long long&gt;(rcx),
+            static_cast&lt;unsigned long long&gt;(rdx),
+            static_cast&lt;unsigned long long&gt;(r8),
+            static_cast&lt;unsigned long long&gt;(r9),
+            static_cast&lt;unsigned long long&gt;(ret_rax));
+        line += regs;
+
+        std::lock_guard&lt;std::mutex&gt; lock(trace_mutex());
+        HANDLE hFile = ::CreateFileA(
+            log_path,
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (hFile != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            ::WriteFile(hFile, line.data(), static_cast&lt;DWORD&gt;(line.size()), &amp;written, nullptr);
+            ::CloseHandle(hFile);
+        }
+    } catch (...) {
+    }
+}
+
+}  // namespace dllshim_rt
+
+#else
+
+namespace dllshim_rt {
+
+inline void* resolve_export(const char* /*name*/, std::uint16_t /*ordinal*/) noexcept {
+    return nullptr;
+}
+
+inline void log_api_call(
+    const char* /*exp_name*/,
+    std::uint32_t /*ord*/,
+    std::uint64_t /*rcx*/,
+    std::uint64_t /*rdx*/,
+    std::uint64_t /*r8*/,
+    std::uint64_t /*r9*/,
+    std::uint64_t /*ret_rax*/) noexcept {}
+
+}  // namespace dllshim_rt
+
+#endif  // _WIN32
+
+#endif  // DLLSHIM_GEN_RUNTIME_HELPERS
+</code></pre>
+  </section>
+</div>
+<script>
+document.addEventListener("click", function (ev) {
+  var btn = ev.target.closest(".tab-btn");
+  if (!btn) return;
+  var idx = btn.getAttribute("data-tab-idx");
+  document.querySelectorAll(".tab-btn").forEach(function (b) {
+    b.classList.toggle("active", b.getAttribute("data-tab-idx") === idx);
+  });
+  document.querySelectorAll(".code-panel").forEach(function (p) {
+    p.classList.toggle("active", p.getAttribute("data-panel-idx") === idx);
+  });
+});
+</script>
+</body>
+</html>
