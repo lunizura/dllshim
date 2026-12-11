@@ -222,9 +222,7 @@ def _check_gate1_bijection(spec: ShimSpec, files: dict[str, str]) -> GateResult:
         flags = set(m.group("tail").split())
         entry_key = (ord_num, m.group("lhs"))
         if entry_key in parsed_entries:
-            details.append(
-                f"Duplicate .def entry {m.group('lhs')!r} @{ord_num} in {def_name}"
-            )
+            details.append(f"Duplicate .def entry {m.group('lhs')!r} @{ord_num} in {def_name}")
         parsed_entries[entry_key] = (m.group("rhs"), flags)
 
     expected_by_ord = {sym.ordinal: sym for sym in spec.exports}

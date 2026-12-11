@@ -113,8 +113,7 @@ def _build_def_file(spec: ShimSpec) -> str:
                 # DLL exports every alias, and importers bind by name.
                 for export_name in sym.all_names:
                     lines.append(
-                        f"    {export_name} = {fwd_mod}.{export_name} "
-                        f"@{sym.ordinal}{data_flag}"
+                        f"    {export_name} = {fwd_mod}.{export_name} @{sym.ordinal}{data_flag}"
                     )
             else:
                 lines.append(
@@ -124,9 +123,7 @@ def _build_def_file(spec: ShimSpec) -> str:
         else:
             if sym.name is not None:
                 for export_name in sym.all_names:
-                    lines.append(
-                        f"    {export_name} = __shim_wrap_{sym.ordinal} @{sym.ordinal}"
-                    )
+                    lines.append(f"    {export_name} = __shim_wrap_{sym.ordinal} @{sym.ordinal}")
             else:
                 lines.append(
                     f"    __noname_traced_{sym.ordinal} = __shim_wrap_{sym.ordinal} "

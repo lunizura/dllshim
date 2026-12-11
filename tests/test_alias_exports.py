@@ -175,9 +175,7 @@ def test_alias_validation_rules() -> None:
         )
 
 
-def test_alias_display_in_cli_and_html(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_alias_display_in_cli_and_html(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     dll_path = tmp_path / "alias_api.dll"
     dll_path.write_bytes(_alias_dll())
     assert cli_main(["exports", str(dll_path)]) == 0

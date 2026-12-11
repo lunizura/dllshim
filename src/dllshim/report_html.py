@@ -13,9 +13,7 @@ from dllshim.pe_exports import demangle_hint
 def _esc(value: object) -> str:
     # HTML-escape for markup safety and strip raw control characters so the
     # report file itself cannot smuggle terminal escapes when cat'ed/grep'ed.
-    return html.escape(
-        sanitize_display_text(str(value), preserve_whitespace=True), quote=True
-    )
+    return html.escape(sanitize_display_text(str(value), preserve_whitespace=True), quote=True)
 
 
 def _routing_badge_and_target(spec: ShimSpec, sym: ExportSymbol) -> tuple[str, str, str]:
@@ -98,9 +96,7 @@ def render_html_report(
             hint = demangle_hint(sym.name)
             hint_html = f'<div class="hint">{_esc(hint)}</div>' if hint else ""
             alias_html = (
-                f'<div class="hint">aka {_esc(", ".join(sym.aliases))}</div>'
-                if sym.aliases
-                else ""
+                f'<div class="hint">aka {_esc(", ".join(sym.aliases))}</div>' if sym.aliases else ""
             )
             name_cell = f'<code class="sym-name">{_esc(sym.name)}</code>{hint_html}{alias_html}'
 

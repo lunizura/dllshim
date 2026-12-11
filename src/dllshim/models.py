@@ -142,8 +142,7 @@ def normalize_upstream_module(upstream_target: str) -> str:
     colon_positions = [i for i, ch in enumerate(upstream_target) if ch == ":"]
     if colon_positions and colon_positions != [1]:
         raise ShimValidationError(
-            f"upstream_target may only contain ':' as a drive-letter separator: "
-            f"{upstream_target!r}"
+            f"upstream_target may only contain ':' as a drive-letter separator: {upstream_target!r}"
         )
 
     prefix = upstream_target[:-4] if upstream_target.lower().endswith(".dll") else upstream_target
@@ -166,9 +165,7 @@ def _validate_symbol_token(value: str, label: str) -> None:
         raise ShimValidationError(
             f"{label} exceeds maximum export name length ({MAX_PE_STRING_LEN} chars)"
         )
-    if not _SAFE_EXPORT_NAME_RE.match(value) or not any(
-        ch.isalnum() or ch in "?_" for ch in value
-    ):
+    if not _SAFE_EXPORT_NAME_RE.match(value) or not any(ch.isalnum() or ch in "?_" for ch in value):
         raise ShimValidationError(
             f"{label} contains characters outside the PE export name charset "
             f"[A-Za-z0-9_?@$.-]: {value!r}"
@@ -195,9 +192,7 @@ def _validate_forward_target(value: str, label: str) -> None:
         raise ShimValidationError(f"{label} has malformed forwarder module: {value!r}")
     if fwd_sym.startswith("#"):
         if not fwd_sym[1:].isdigit() or not (1 <= int(fwd_sym[1:]) <= MAX_PE_ORDINAL):
-            raise ShimValidationError(
-                f"{label} has malformed ordinal forwarder symbol: {value!r}"
-            )
+            raise ShimValidationError(f"{label} has malformed ordinal forwarder symbol: {value!r}")
     else:
         _validate_symbol_token(fwd_sym, label)
 
@@ -508,9 +503,7 @@ def validate_shim_spec(spec: ShimSpec) -> None:
                 raise ShimValidationError(
                     f"Forwarded export ordinal {sym.ordinal} requires a non-empty forward_target"
                 )
-            _validate_forward_target(
-                sym.forward_target, f"forward_target (ordinal {sym.ordinal})"
-            )
+            _validate_forward_target(sym.forward_target, f"forward_target (ordinal {sym.ordinal})")
         elif sym.forward_target is not None:
             if not isinstance(sym.forward_target, str):
                 raise ShimValidationError(
