@@ -14,3 +14,7 @@ build/
 *.ilk
 *.jsonl
 !examples/samples/*.dll
+
+# Environment
+.env
+*.env

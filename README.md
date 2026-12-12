@@ -61,6 +61,8 @@ The generated `CMakeLists.txt` automates this two-step for MSVC and uses `<stem>
 
 ## Installation
 
+Requires Python 3.10+.
+
 ```bash
 pip install git+https://github.com/lunizura/dllshim.git
 # Or install from a local clone:
